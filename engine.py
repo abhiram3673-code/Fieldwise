@@ -19,16 +19,17 @@ def clock():
     )
 
 
-# FC, permanent wilting point. Illustrative cultivar curves, not local calibration.
-# base C, GDD breakpoints, Kc anchors, readily available fraction
+from references import CROPS, GROWTH, CURRENT
+
 crops = {
-    "Tomato": (10, [250, 600, 1150, 1500], [0.6, 1.15, 0.8], 0.4),
-    "Maize": (10, [180, 600, 1150, 1550], [0.3, 1.2, 0.55], 0.55),
-    "Wheat": (4, [300, 800, 1600, 2100], [0.3, 1.15, 0.35], 0.55),
+    name: (GROWTH[name]["base_c"], [GROWTH[name][f"g{i}"] for i in range(1, 5)],
+           [row["kc_initial"], row["kc_mid"], row["kc_end"]], row["depletion"])
+    for name, row in CROPS.items()
 }
 
 
 class Profile(BaseModel):
+    revision: Literal["v1", "legacy"] = CURRENT
     name: str = Field("North field", min_length=1, max_length=50)
     lat: float = Field(12.97, ge=6, le=38)
     lon: float = Field(77.59, ge=68, le=98)
@@ -51,6 +52,23 @@ class Profile(BaseModel):
 
 
 fields = "temperature_2m,relative_humidity_2m,wind_speed_10m,shortwave_radiation,precipitation"
+
+
+def crop_state(crop, maximum_root_cm, gdd):
+    """Shared crop state for live weather and observational replay."""
+    _, limits, coeff, _ = crops[crop]
+    kc = float(np.interp(gdd, limits, [coeff[0], coeff[1], coeff[1], coeff[2]]))
+    stage = int(min(3, sum(gdd >= x for x in limits)))
+    return kc, stage, rooted(maximum_root_cm, gdd / limits[1])
+
+
+def daily_gdd(crop, tmin, tmax):
+    return max(0, (tmin + tmax) / 2 - crops[crop][0])
+
+
+def reference_et(z, lat, doy, solar_mj, tmax, tmin, rhmax, rhmin, wind, wind_height):
+    return max(0, ascedaily("S", z, lat, doy, solar_mj, tmax, tmin,
+                            rhmax=rhmax, rhmin=rhmin, wndsp=wind, wndht=wind_height))
 
 
 def weather(p, now, start):
@@ -111,7 +129,6 @@ def weather(p, now, start):
             ]
     gdd = 0
     result = {}
-    base, limits, coeff, _ = crops[p.crop]
     for d in range(days + 3):
         day = first + timedelta(days=d)
         times = [
@@ -122,30 +139,16 @@ def weather(p, now, start):
         if not np.isfinite(a).all() or (a[:, 1:] < 0).any() or (a[:, 1] > 100).any():
             raise ValueError("Invalid weather readings")
         temp, rh, wind, rad, rain = a.T
-        kc = float(np.interp(gdd, limits, [coeff[0], coeff[1], coeff[1], coeff[2]]))
-        stage = int(min(3, sum(gdd >= x for x in limits)))
-        et = max(
-            0,
-            ascedaily(
-                "S",
-                z,
-                p.lat,
-                day.timetuple().tm_yday,
-                rad.sum() * 0.0036,
-                temp.max(),
-                temp.min(),
-                rhmax=rh.max(),
-                rhmin=rh.min(),
-                wndsp=wind.mean(),
-                wndht=10,
-            ),
-        )
+        kc, stage, depth = crop_state(p.crop, p.root, gdd)
+        et = reference_et(z, p.lat, day.timetuple().tm_yday,
+                          rad.sum() * 0.0036, temp.max(), temp.min(),
+                          rh.max(), rh.min(), wind.mean(), 10)
         weights = (rad + 30) / (rad + 30).sum()
         for i, t in enumerate(times):
             result[t] = dict(
                 et0=float(et),
                 etc=float(et * kc),
-                depth=rooted(p.root, gdd / limits[1]),
+                depth=depth,
                 use=float(et * (kc if day >= p.sown else 0.35) * weights[i]),
                 gdd=float(gdd),
                 kc=kc,
@@ -157,7 +160,7 @@ def weather(p, now, start):
                 solar=float(rad[i]),
             )
         if day >= p.sown:
-            gdd += max(0, (temp.min() + temp.max()) / 2 - base)
+            gdd += daily_gdd(p.crop, temp.min(), temp.max())
     return result
 
 
@@ -178,7 +181,7 @@ hour = timedelta(hours=1)
 
 
 def initialize(p, start, w):
-    fc, wp, _ = bounds(p.soil, p.crop)
+    fc, wp, _ = bounds(p.soil, p.crop, p.revision)
     if p.setup == "Measured":
         return [p.initial] * 3, (
             "Measured starting value" if p.mode == "Live" else "Demo starting value"
@@ -230,7 +233,7 @@ def initialize(p, start, w):
             else 0
         )
         state = step(
-            state, p.soil, p.crop, p.root, r["depth"], r["rain"], water, r["use"]
+            state, p.soil, p.crop, p.root, r["depth"], r["rain"], water, r["use"], p.revision
         )[0]
         t += hour
     if p.observation != "Unsure":
@@ -242,7 +245,7 @@ def initialize(p, start, w):
 
 
 def advise(p, start, now, logs, w, seed=None):
-    fc, wp, trigger = bounds(p.soil, p.crop)
+    fc, wp, trigger = bounds(p.soil, p.crop, p.revision)
     rate, _, sat = rates[p.soil]
     initial, source = seed or initialize(p, start, w)
     # Sensitivity offsets in VWC points, not statistical confidence limits.
@@ -284,6 +287,7 @@ def advise(p, start, now, logs, w, seed=None):
                 r["rain"],
                 logs.get(t, 0) * eff,
                 r["use"],
+                p.revision,
             )[0]
             t += hour
         states.append(a)
@@ -301,7 +305,7 @@ def advise(p, start, now, logs, w, seed=None):
             r = rows[i]
             water = booked[i] + min(pump, max(0, mm - i * pump))
             a, b, c, _ = step(
-                a, p.soil, p.crop, p.root, r["depth"], precip[i], water * eff, r["use"]
+                a, p.soil, p.crop, p.root, r["depth"], precip[i], water * eff, r["use"], p.revision
             )
             run += b
             deep += c

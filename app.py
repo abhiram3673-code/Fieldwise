@@ -9,6 +9,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response
 from engine import clock, weather, advise, Profile, datetime, Path, soils, initialize
 
+from references import CURRENT, catalog
+
 lock = threading.RLock()
 
 
@@ -54,7 +56,7 @@ def state(c, i=None):
         raise HTTPException(404, "Unknown field")
     return (
         i,
-        Profile.model_validate_json(f["profile"]),
+        Profile.model_validate({"revision": "legacy", **json.loads(f["profile"])}),
         datetime.fromisoformat(f["start"]),
     )
 
@@ -182,12 +184,30 @@ async def local_only(request, call_next):
     return await call_next(request)
 
 
+@app.get("/api/validation")
+def validation_report():
+    """Phase 3 dashboard consumes the independent benchmark here."""
+    from validation import evaluate
+    try:
+        return evaluate()
+    except (OSError, ValueError) as exc:
+        logging.error("Validation dataset unavailable: %s", exc)
+        raise HTTPException(503, "Validation dataset unavailable or invalid.") from exc
+
+
+@app.get("/api/references")
+def references():
+    return catalog()
+
+
 @app.get("/api/fields")
 def fields():
     with db() as c:
         i, p, _ = state(c)
         return dict(
             active=i,
+            reference=catalog(p.revision),
+            new_soils=catalog()["soils"],
             profile=p.model_dump(mode="json"),
             fields=[
                 dict(
@@ -204,6 +224,8 @@ def fields():
 
 @app.post("/api/fields")
 def create(p: Profile):
+    if p.revision != CURRENT:
+        raise HTTPException(400, "Use the current reference revision for new fields.")
     now = clock()
     if p.last and p.duration > p.ago and p.setup == "Automatic":
         raise HTTPException(400, "Last watering must finish before setup.")

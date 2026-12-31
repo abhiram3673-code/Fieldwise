@@ -1,19 +1,15 @@
 """Three fixed soil reservoirs. Only the rooted fraction supplies crop uptake."""
 
-from math import sin, cos, pi
+from references import CROPS, CURRENT, HYDRAULIC, SOILS
 
-soils = {"Loam": (27, 12), "Sandy loam": (21, 9), "Clay loam": (34, 19)}
-# mm/h infiltration, drainage fraction per hour, saturation VWC
-rates = {
-    "Loam": (12, 0.32, 45),
-    "Sandy loam": (24, 0.52, 39),
-    "Clay loam": (5, 0.16, 49),
-}
+soils = {k: (v["fc"], v["wp"]) for k, v in SOILS[CURRENT].items()}
+rates = {k: (v["intake_mm_h"], v["drainage"], v["saturation"]) for k, v in HYDRAULIC.items()}
 
 
-def bounds(soil, crop):
-    f, w = soils[soil]
-    return f, w, f - (f - w) * (0.4 if crop == "Tomato" else 0.55)
+def bounds(soil, crop, revision=CURRENT):
+    row = SOILS[revision][soil]
+    f, w = row["fc"], row["wp"]
+    return f, w, f - (f - w) * CROPS[crop]["depletion"]
 
 
 def rooted(maximum, progress):
@@ -28,9 +24,9 @@ def avg(state, depth, maximum):
     return sum(a * b for a, b in zip(state, weights(depth, maximum))) / depth
 
 
-def step(state, soil, crop, maximum, depth, rain, water, use):
+def step(state, soil, crop, maximum, depth, rain, water, use, revision=CURRENT):
     # Water stored in mm. State variables in percent. Each layer spans maximum/3 cm.
-    fc, wp, trigger = bounds(soil, crop)
+    fc, wp, trigger = bounds(soil, crop, revision)
     rate, k, sat = rates[soil]
     scale = maximum / 30
     flow = min(rate, rain + water)
