@@ -75,3 +75,49 @@ observations in `fields.sqlite`. Direct edits to the generated catalog do not pe
 Thermal curves, infiltration, drainage and saturation remain uncalibrated assumptions.
 Published defaults do not establish local prediction accuracy. Keep existing revisions
 immutable when introducing future parameter sets. Run `python -m unittest -v` to check them.
+
+## Independent validation (Phase 2)
+
+The offline benchmark replays one measured USDA research maize plot (LIRF E42 FF,
+Greeley, Colorado, 2023), using the files in `validation_data/lirf2023`.
+See [dataset provenance and units](validation_data/lirf2023/README.md).
+No ML, Gemini, Open-Meteo, network download, or manually entered observations
+are needed to run it.
+
+```sh
+.venv/bin/python validation.py --json validation-report.json --csv validation-report.csv
+.venv/bin/python -m unittest -v
+```
+
+The CLI creates/updates a separate `validation.sqlite` with a run ID and complete
+JSON report. The ID hashes the configuration, dataset, model source and relevant
+package versions. Report files are optional; each CSV row is one day. With the
+server running, GET `/api/validation` computes the same report directly from bundled
+data and exposes the daily series and metrics for the Phase 3 dashboard.
+
+### Method
+
+Fieldwise's own daily short-reference ET, growing degree days, crop curve,
+root growth and three-layer hourly soil balance are reused. The historical weather
+is measured. Reported irrigation, rain and daily potential uptake are evenly
+distributed across 24 hours because actual timing is unavailable. Growth start
+and day-end measurement timing are assumptions. Generic Sandy loam is an
+uncalibrated soil proxy. Root depth maximum is the source's 105 cm. The daily
+comparison uses a fixed 0–105 cm depth so observation and simulation describe
+the same volume over the season. Measured depth points represent nearest-depth
+intervals. The first observed profile initializes the simulation; only later
+measurements are scored, with no resetting or fitting.
+
+MAE, RMSE and signed bias are in volumetric moisture percentage points (pp).
+Positive bias means overestimation. MAPE is relative percent error, undefined
+if any actual value is zero. NSE compares squared errors with the mean of the
+observations; it is undefined for constant observations. The same metrics are
+calculated for a fixed-initial-moisture baseline. Dates without measurements
+remain unscored, with null observed values. There are 34 profiles and 33 scored
+comparisons. This is a retrospective soil-water simulation check for one plot,
+not a measurement of irrigation decision accuracy or Indian field performance.
+No numerical pass threshold is asserted. Actual irrigation is input to the
+replay and is not treated as an optimal irrigation recommendation target.
+
+Generated reports and databases are local artifacts; the dataset and source
+code are tracked. Run the benchmark again after any engine change.

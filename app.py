@@ -184,6 +184,17 @@ async def local_only(request, call_next):
     return await call_next(request)
 
 
+@app.get("/api/validation")
+def validation_report():
+    """Phase 3 dashboard consumes the independent benchmark here."""
+    from validation import evaluate
+    try:
+        return evaluate()
+    except (OSError, ValueError) as exc:
+        logging.error("Validation dataset unavailable: %s", exc)
+        raise HTTPException(503, "Validation dataset unavailable or invalid.") from exc
+
+
 @app.get("/api/references")
 def references():
     return catalog()

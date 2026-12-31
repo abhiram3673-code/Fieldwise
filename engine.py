@@ -54,6 +54,23 @@ class Profile(BaseModel):
 fields = "temperature_2m,relative_humidity_2m,wind_speed_10m,shortwave_radiation,precipitation"
 
 
+def crop_state(crop, maximum_root_cm, gdd):
+    """Shared crop state for live weather and observational replay."""
+    _, limits, coeff, _ = crops[crop]
+    kc = float(np.interp(gdd, limits, [coeff[0], coeff[1], coeff[1], coeff[2]]))
+    stage = int(min(3, sum(gdd >= x for x in limits)))
+    return kc, stage, rooted(maximum_root_cm, gdd / limits[1])
+
+
+def daily_gdd(crop, tmin, tmax):
+    return max(0, (tmin + tmax) / 2 - crops[crop][0])
+
+
+def reference_et(z, lat, doy, solar_mj, tmax, tmin, rhmax, rhmin, wind, wind_height):
+    return max(0, ascedaily("S", z, lat, doy, solar_mj, tmax, tmin,
+                            rhmax=rhmax, rhmin=rhmin, wndsp=wind, wndht=wind_height))
+
+
 def weather(p, now, start):
     days = (now.date() - p.sown).days
     if days < 0 or start > now:
@@ -112,7 +129,6 @@ def weather(p, now, start):
             ]
     gdd = 0
     result = {}
-    base, limits, coeff, _ = crops[p.crop]
     for d in range(days + 3):
         day = first + timedelta(days=d)
         times = [
@@ -123,30 +139,16 @@ def weather(p, now, start):
         if not np.isfinite(a).all() or (a[:, 1:] < 0).any() or (a[:, 1] > 100).any():
             raise ValueError("Invalid weather readings")
         temp, rh, wind, rad, rain = a.T
-        kc = float(np.interp(gdd, limits, [coeff[0], coeff[1], coeff[1], coeff[2]]))
-        stage = int(min(3, sum(gdd >= x for x in limits)))
-        et = max(
-            0,
-            ascedaily(
-                "S",
-                z,
-                p.lat,
-                day.timetuple().tm_yday,
-                rad.sum() * 0.0036,
-                temp.max(),
-                temp.min(),
-                rhmax=rh.max(),
-                rhmin=rh.min(),
-                wndsp=wind.mean(),
-                wndht=10,
-            ),
-        )
+        kc, stage, depth = crop_state(p.crop, p.root, gdd)
+        et = reference_et(z, p.lat, day.timetuple().tm_yday,
+                          rad.sum() * 0.0036, temp.max(), temp.min(),
+                          rh.max(), rh.min(), wind.mean(), 10)
         weights = (rad + 30) / (rad + 30).sum()
         for i, t in enumerate(times):
             result[t] = dict(
                 et0=float(et),
                 etc=float(et * kc),
-                depth=rooted(p.root, gdd / limits[1]),
+                depth=depth,
                 use=float(et * (kc if day >= p.sown else 0.35) * weights[i]),
                 gdd=float(gdd),
                 kc=kc,
@@ -158,7 +160,7 @@ def weather(p, now, start):
                 solar=float(rad[i]),
             )
         if day >= p.sown:
-            gdd += max(0, (temp.min() + temp.max()) / 2 - base)
+            gdd += daily_gdd(p.crop, temp.min(), temp.max())
     return result
 
 

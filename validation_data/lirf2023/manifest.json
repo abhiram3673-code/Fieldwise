@@ -1,0 +1,11 @@
+{
+  "source": "https://github.com/kthorp/pyfao56/tree/1d242ee985be0edbc4946f06e7e94a487d4bc0c9/tests/test07",
+  "license": "CC0-1.0",
+  "sha256": {
+    "E42FF2023.irr": "dff05f0d5eb7a2f7172a26ff489448a95f26c829dd301df2252f33227d543b70",
+    "E42FF2023.par": "14155b0694ebf3288f0e02db5df8ddeb3ae6f0e056641585413c33dbfad7212d",
+    "E42FF2023.sol": "878dd08060ff0f3417a5697d18a9c35373a129150c6917c67543a50b0fe64832",
+    "E42FF2023.sws": "370c465c3866fb9da98ee1367a7b1fe03e459655977e1d4551debf75fd9e7bca",
+    "LIRFWeather2023.wth": "ad5a23b6f6f210d3fca10d77cd9d611f402e9aa5b27075dd04dba71af657e740"
+  }
+}
