@@ -51,3 +51,27 @@ Optional Firebase web push requires firebase-admin installed in the virtual envi
 ## Developer checks
 
 Run `.venv/bin/python -m unittest -v`. To rebuild the frontend after editing app.jsx, run `npm ci` and `sh build.sh`. Tests simulate Gemini responses. Live Gemini, Firebase push, native macOS installation and field accuracy require separate validation.
+
+## Scientific references (Phase 1)
+
+Open **How it works → Scientific references** to inspect the active field.
+Visit [the catalog API](http://127.0.0.1:8000/api/references) to see defaults for new fields.
+The server builds a separate, disposable SQLite catalog in `fieldwise-reference.sqlite`
+from `references.sql` at startup. The engine reads its rows into memory. Keep field
+observations in `fields.sqlite`. Direct edits to the generated catalog do not persist.
+
+- [FAO-56 Table 12](https://www.fao.org/4/x0490e/x0490e0b.htm) supplies group initial
+  and crop mid-season coefficients. The end coefficients are scenario choices
+  within the published ranges. Maize means field grain maize and wheat uses spring wheat.
+- [FAO-56 Table 22](https://www.fao.org/4/x0490e/x0490e0e.htm) gives depletion
+  fractions at approximately 5 mm/day and root depth ranges. The app keeps the
+  fractions fixed, shows the ranges for comparison and uses the entered mature depth.
+- [IAEA TCS-30 Table 1.1](https://www-pub.iaea.org/MTCD/Publications/PDF/TCS-30_web.pdf#page=13)
+  supplies typical field capacity and wilting point in volume fractions, multiplied
+  by 100 for VWC percent. New profiles use 27/12 for loam, 20/8 for sandy loam and
+  32/14 for clay loam. Unversioned v3.2 profiles retain 27/12, 21/9 and 34/19
+  respectively for initialisation, replay and planning. Their saved rows stay intact.
+
+Thermal curves, infiltration, drainage and saturation remain uncalibrated assumptions.
+Published defaults do not establish local prediction accuracy. Keep existing revisions
+immutable when introducing future parameter sets. Run `python -m unittest -v` to check them.

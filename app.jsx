@@ -233,8 +233,7 @@ function Chart({ d, scenario }) {
     </section>
   );
 }
-const defaults = { Loam: 27, "Sandy loam": 21, "Clay loam": 34 };
-function Form({ p, run }) {
+function Form({ p, run, soils }) {
   const [setup, A] = useState(p.setup),
     [last, L] = useState(p.last);
   const [soil, S] = useState(p.soil);
@@ -277,7 +276,7 @@ function Form({ p, run }) {
         {field("lon", "Longitude · India", 68, 98)}
         {select("crop", "Crop", ["Tomato", "Maize", "Wheat"])}
         {field("sown", "Sowing date", null, null, "date")}
-        {select("soil", "Soil", Object.keys(defaults), (e) =>
+        {select("soil", "Soil", Object.keys(soils), (e) =>
           S(e.target.value),
         )}
         {select(
@@ -289,9 +288,9 @@ function Form({ p, run }) {
         {setup === "Measured" &&
           field(
             "initial",
-            "Measured VWC % · max " + defaults[soil],
+            "Measured VWC % · max " + soils[soil].fc,
             1,
-            defaults[soil],
+            soils[soil].fc,
           )}
         {setup === "Automatic" && (
           <>
@@ -340,7 +339,29 @@ function Form({ p, run }) {
     </form>
   );
 }
-function Details({ d }) {
+function References({ d, data }) {
+  const { crop, soil, root, revision } = d.profile;
+  const c = data.crops[crop], s = data.soils[soil], h = data.hydraulic[soil];
+  const g = data.growth[crop];
+  const sources = new Set([c.kc_source, c.root_source, s.source, g.source, h.source]);
+  return (
+    <section className="references">
+      <h3>Scientific references · {revision}</h3>
+      {revision === "legacy" && <p>This field keeps its original moisture limits. Create a new field to use the IAEA defaults.</p>}
+      <p><b>{c.variety}</b> · Initial, mid-season and end coefficients are {c.kc_initial}, {c.kc_mid} and {c.kc_end}. The chosen end value falls within {c.end_low}–{c.end_high}.</p>
+      <p>Typical maximum root depth is {c.root_min_cm}–{c.root_max_cm} cm. Your setting is {root} cm.
+        {(root < c.root_min_cm || root > c.root_max_cm) && " Check this setting against local rooting conditions."}</p>
+      <p><b>{soil}</b> · Field capacity {s.fc}% and wilting point {s.wp}% by volume. Stress threshold = {s.fc} − ({s.fc} − {s.wp}) × {c.depletion} = {fmt(d.trigger, 2)}%.</p>
+      <p><b>Model assumptions</b> · Base {g.base_c} °C, growth breakpoints {[g.g1,g.g2,g.g3,g.g4].join(", ")} degree-days, intake {h.intake_mm_h} mm/h, base hourly drainage {fmt(h.drainage * 100,0)}% of excess and saturation {h.saturation}%.</p>
+      {[...sources].map(id => {
+        const source = data.sources[id];
+        return <p key={id}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a> · {source.scope}</p>;
+      })}
+    </section>
+  );
+}
+
+function Details({ d, data }) {
   return (
     <>
       <h3>Crop demand</h3>
@@ -366,6 +387,7 @@ function Details({ d }) {
         from {fmt(Math.min(...d.baseline), 2)}% to{" "}
         {fmt(Math.max(...d.baseline), 2)}%.
       </p>
+      <References d={d} data={data} />
       <h3>How the planner chooses</h3>
       <p>
         It tests pump runs up to 12 hours or 50 mm. First it minimizes stress in
@@ -880,6 +902,7 @@ function App() {
             </div>
             {modal === "New field" && (
               <Form
+                soils={meta.new_soils}
                 p={{
                   ...p,
                   mode: "Live",
@@ -890,7 +913,7 @@ function App() {
                 run={(v) => load(() => api("fields", "POST", v))}
               />
             )}
-            {modal === "How this works" && <Details d={d} />}
+            {modal === "How this works" && <Details d={d} data={meta.reference} />}
             {modal === "Daily alerts" && (
               <>
                 <p>
